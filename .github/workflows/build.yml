@@ -630,6 +630,37 @@ jobs:
             echo "KSU_LATEST_COMMIT_DATE=未知" >> $GITHUB_ENV
           fi
 
+      - name: 内置定制管理器身份（证书 + 包名）
+        if: inputs.ksu_mode != '禁用KSU' && inputs.ksu_variant == 'BakaSU'
+        working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
+        run: |
+          set -e
+          SIGN_H=kernel/manager/manager_sign.h
+          APK_C=kernel/manager/apk_sign.c
+
+          # 幂等写入定制证书常量与包名宏（自签证书 DER 长度 861，sha256 见下）
+          # 插入到头文件守卫 #endif 之前，避免重复包含时宏重定义
+          if ! grep -q "EXPECTED_SIZE_CUSTOM" "$SIGN_H"; then
+            awk '
+              /#endif \/\* MANAGER_SIGN_H \*\// {
+                print "// Custom built-in manager (self-signed, built into this kernel)"
+                print "#define EXPECTED_SIZE_CUSTOM 861"
+                print "#define EXPECTED_HASH_CUSTOM \"60805d4e207f3b717309736455ac3632a199e2714e57df48146e3c1f9c99e696\""
+                print "#define KSU_MANAGER_PACKAGE \"ejyrc.anony.pzqrd\""
+              }
+              { print }
+            ' "$SIGN_H" > "$SIGN_H.tmp" && mv "$SIGN_H.tmp" "$SIGN_H"
+          fi
+
+          # 把定制证书加入内核识别列表（数组首项，不依赖多管理器开关）
+          if ! grep -q "EXPECTED_SIZE_CUSTOM" "$APK_C"; then
+            sed -i 's#apk_sign_key_t apk_sign_keys\[\] = {#apk_sign_key_t apk_sign_keys[] = {\n    { EXPECTED_SIZE_CUSTOM, EXPECTED_HASH_CUSTOM }, /* Custom built-in */#' "$APK_C"
+          fi
+
+          echo "== 内置定制管理器身份 =="
+          grep -E "EXPECTED_SIZE_CUSTOM|EXPECTED_HASH_CUSTOM|KSU_MANAGER_PACKAGE" "$SIGN_H"
+          grep -n "EXPECTED_SIZE_CUSTOM" "$APK_C"
+
       - name: 配置 SukiSU 管理器信息
         if: (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'SukiSU(40726)' || inputs.ksu_variant == 'SukiSU(40548)') && inputs.ksu_mode != '禁用KSU'
         working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
